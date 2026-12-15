@@ -218,6 +218,34 @@ describe('extractJson — defensive recovery from text', () => {
     });
   });
   it.each([
+    ['[1]', 'Step [1]: '],
+    ['[1, 2]', '[1, 2] then '],
+    ['[]', 'Nothing yet [] so: '],
+    ['["note"]', 'see ["note"] and '],
+    ['[[1]]', 'matrix [[1]] then '],
+    ['an unrelated object', 'meta {"note":"thinking"} then '],
+  ])('prefers the step object over a valid JSON value in prose (%s)', (_label, prose) => {
+    expect(extractJson(`${prose}{"status":"done","actions":[]}`)).toEqual({
+      status: 'done',
+      actions: [],
+    });
+  });
+  it('prefers an array of action objects over a valid JSON array in prose', () => {
+    expect(extractJson('Step [1]: [{"type":"click","x":1,"y":2}]')).toEqual([
+      { type: 'click', x: 1, y: 2 },
+    ]);
+  });
+  it('coerceFromText recovers the step after a valid JSON array in prose', () => {
+    expect(coerceFromText('Step [1]: {"status":"done","actions":[]}')).toMatchObject({
+      status: 'done',
+      actions: [],
+    });
+  });
+  it('falls back to the first parsed value when nothing is step-shaped', () => {
+    expect(extractJson('Step [1] only')).toEqual([1]);
+    expect(extractJson('see [[1]] and {"a":1}')).toEqual([[1]]);
+  });
+  it.each([
     ['empty', ''],
     ['whitespace', '   '],
     ['no object', 'just some prose, no json here'],

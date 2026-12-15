@@ -222,11 +222,30 @@ function balancedEnd(text: string, start: number): number {
   return -1;
 }
 
+const isPlainObject = (v: unknown): v is Record<string, unknown> =>
+  v !== null && typeof v === 'object' && !Array.isArray(v);
+
+/** Whether a parsed value is a shape `normalizeStepShape` can turn into a step. */
+function isStepLike(v: unknown): boolean {
+  if (Array.isArray(v)) return v.length > 0 && v.every(isPlainObject);
+  if (!isPlainObject(v)) return false;
+  return (
+    'actions' in v ||
+    'status' in v ||
+    typeof v.type === 'string' ||
+    isPlainObject(v.action) ||
+    isPlainObject(v.step)
+  );
+}
+
 /**
  * Recover a JSON value from a free-text model response: strips ``` fences and
- * prose, then returns the FIRST balanced region (object `{…}` or top-level array
- * `[…]`) that actually parses — skipping past stray/non-JSON brackets. The
- * fallback path for models that wrap output in chatter, reasoning, or markdown.
+ * prose, then scans for balanced regions (object `{…}` or top-level array `[…]`)
+ * that actually parse, skipping stray/non-JSON brackets. The first step-shaped
+ * value wins, so prose like `Step [1]:` or `{"note":"…"}` ahead of the real step
+ * does not shadow it; when nothing is step-shaped the first parsed value is
+ * returned. The fallback path for models that wrap output in chatter, reasoning,
+ * or markdown.
  */
 export function extractJson(text: string): unknown {
   if (typeof text !== 'string' || text.trim() === '') {
@@ -235,17 +254,22 @@ export function extractJson(text: string): unknown {
   // Drop code fences (```json … ``` or ``` … ```).
   const unfenced = text.replace(/```(?:json)?\s*([\s\S]*?)```/gi, '$1');
   let foundOpener = false;
+  let fallback: { value: unknown } | undefined;
   for (let p = nextOpener(unfenced, 0); p !== -1; p = nextOpener(unfenced, p + 1)) {
     foundOpener = true;
     const end = balancedEnd(unfenced, p);
     if (end !== -1) {
       try {
-        return JSON.parse(unfenced.slice(p, end + 1));
+        const value: unknown = JSON.parse(unfenced.slice(p, end + 1));
+        if (isStepLike(value)) return value;
+        fallback ??= { value };
+        p = end; // do not rescan inside a region that already parsed
       } catch {
         // Not JSON at this opener — keep scanning for the next candidate region.
       }
     }
   }
+  if (fallback) return fallback.value;
   if (foundOpener) {
     throw new LlmProviderError('BAD_OUTPUT', 'The model response was not valid JSON.');
   }
